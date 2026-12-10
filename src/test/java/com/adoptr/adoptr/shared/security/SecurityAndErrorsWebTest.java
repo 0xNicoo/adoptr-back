@@ -1,7 +1,11 @@
 package com.adoptr.adoptr.shared.security;
 
 import com.adoptr.adoptr.auth.controller.AuthController;
+import com.adoptr.adoptr.auth.dto.response.AuthDTO;
+import com.adoptr.adoptr.auth.error.AuthError;
 import com.adoptr.adoptr.auth.service.AuthService;
+import com.adoptr.adoptr.shared.exception.custom.ServiceUnavailableException;
+import com.adoptr.adoptr.shared.exception.custom.UnauthorizedException;
 import com.adoptr.adoptr.profile.controller.ProfileController;
 import com.adoptr.adoptr.location.repository.LocalityRepository;
 import com.adoptr.adoptr.profile.model.PersonProfile;
@@ -35,6 +39,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -185,28 +190,80 @@ class SecurityAndErrorsWebTest {
                 .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
     }
 
-    // ---- /auth/oauth: público pero validado ----
+    // ---- /auth/google: público pero validado ----
 
     @Test
     void loginEsPublicoYConBodyVacioDevuelve400YNoEs500() throws Exception {
-        mockMvc.perform(post("/auth/oauth")
+        mockMvc.perform(post("/auth/google")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.message", containsString("provider")))
-                .andExpect(jsonPath("$.message", containsString("token")));
+                .andExpect(jsonPath("$.message", containsString("idToken")));
 
         verifyNoInteractions(authService);
     }
 
     @Test
     void loginConJsonMalformadoDevuelve400() throws Exception {
-        mockMvc.perform(post("/auth/oauth")
+        mockMvc.perform(post("/auth/google")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{esto no es json"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
+
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void loginValidoExponeSoloLaSesionYSiTienePerfil() throws Exception {
+        when(authService.authenticateGoogle("id-token")).thenReturn(new AuthDTO("jwt-adoptr", true));
+
+        mockMvc.perform(post("/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"idToken":"id-token"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("""
+                        {"token":"jwt-adoptr","hasProfile":true}
+                        """, org.springframework.test.json.JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void tokenDeGoogleInvalidoDevuelve401SinMostrarCredenciales() throws Exception {
+        when(authService.authenticateGoogle("credencial-invalida"))
+                .thenThrow(new UnauthorizedException(AuthError.GOOGLE_TOKEN_INVALID));
+
+        mockMvc.perform(post("/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"idToken":"credencial-invalida"}
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_GOOGLE_TOKEN_INVALID"))
+                .andExpect(content().string(not(containsString("credencial-invalida"))));
+    }
+
+    @Test
+    void googleNoDisponibleDevuelve503() throws Exception {
+        when(authService.authenticateGoogle("id-token"))
+                .thenThrow(new ServiceUnavailableException(AuthError.GOOGLE_UNAVAILABLE));
+
+        mockMvc.perform(post("/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"idToken":"id-token"}
+                                """))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AUTH_GOOGLE_UNAVAILABLE"));
+    }
+
+    @Test
+    void laRutaAnteriorYaNoExiste() throws Exception {
+        mockMvc.perform(post("/auth/oauth").header("Authorization", bearer(7L)))
+                .andExpect(status().isNotFound());
 
         verifyNoInteractions(authService);
     }

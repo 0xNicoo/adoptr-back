@@ -37,7 +37,7 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(request -> {
-                    request.requestMatchers("/auth/**").permitAll();
+                    request.requestMatchers(HttpMethod.POST, "/auth/google").permitAll();
                     request.requestMatchers(SWAGGER_WHITELIST).permitAll();
                     // Catálogo oficial de ubicaciones: sin datos personales, lo usan visitantes anónimos.
                     request.requestMatchers(HttpMethod.GET, "/provinces", "/provinces/**").permitAll();

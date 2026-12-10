@@ -1,55 +1,36 @@
 package com.adoptr.adoptr.auth.service;
 
 import com.adoptr.adoptr.auth.dto.response.AuthDTO;
-import com.adoptr.adoptr.auth.service.validator.Validator;
+import com.adoptr.adoptr.auth.service.validator.GoogleTokenValidator;
 import com.adoptr.adoptr.auth.util.AuthUser;
-import com.adoptr.adoptr.profile.service.ProfileService;
 import com.adoptr.adoptr.shared.security.JwtUtil;
 import com.adoptr.adoptr.user.dto.request.UserDTOin;
-import com.adoptr.adoptr.user.dto.response.UserDTO;
-import com.adoptr.adoptr.user.mapper.UserMapper;
 import com.adoptr.adoptr.user.model.User;
-import com.adoptr.adoptr.user.repository.UserRepository;
 import com.adoptr.adoptr.user.service.UserService;
 import org.springframework.stereotype.Service;
-
-import java.time.LocalDateTime;
-import java.util.Optional;
 
 @Service
 public class AuthService {
 
-    private final Validator validator;
-    private final JwtUtil jwtUtil;
+    private static final String GOOGLE_PROVIDER = "google";
 
+    private final GoogleTokenValidator googleTokenValidator;
+    private final JwtUtil jwtUtil;
     private final UserService userService;
 
-    private final ProfileService profileService;
-
-    public AuthService(Validator validator,
-                       JwtUtil jwtUtil,
-                       UserService userService,
-                       ProfileService profileService) {
-        this.validator = validator;
+    public AuthService(GoogleTokenValidator googleTokenValidator, JwtUtil jwtUtil, UserService userService) {
+        this.googleTokenValidator = googleTokenValidator;
         this.jwtUtil = jwtUtil;
         this.userService = userService;
-        this.profileService = profileService;
     }
 
-    public AuthDTO authenticate(String provider, String token) {
-        AuthUser authUser = validator.validate(token);
-        Optional<User> userOptional = userService.findByProviderAndProviderUserId(provider, authUser.providerUserId());
-        UserDTOin userDTOin = new UserDTOin(provider, authUser.providerUserId(), authUser.email(), authUser.name(),
-                authUser.avatar());
-        User user = userOptional
-                .map(existing -> userService.syncGooglePhotoUrl(existing, authUser.avatar()))
-                .orElseGet(() -> userService.createUser(userDTOin));
-        UserDTO userDTO = UserMapper.MAPPER.toDto(user);
-        if (userDTO.getProfile() != null) {
-            userDTO.getProfile().setPhotoUrl(profileService.photoUrl(userDTO.getProfile().getId()));
-        }
-        String jwt = jwtUtil.generateToken(user.getId());
-        return new AuthDTO(jwt, userDTO);
+    public AuthDTO authenticateGoogle(String idToken) {
+        AuthUser identity = googleTokenValidator.validate(idToken);
+        User user = userService.findByProviderAndProviderUserId(GOOGLE_PROVIDER, identity.providerUserId())
+                .map(existing -> userService.syncGooglePhotoUrl(existing, identity.avatar()))
+                .orElseGet(() -> userService.createUser(new UserDTOin(GOOGLE_PROVIDER, identity.providerUserId(),
+                        identity.email(), identity.name(), identity.avatar())));
+        return new AuthDTO(jwtUtil.generateToken(user.getId()), user.getProfile() != null);
     }
 
 }

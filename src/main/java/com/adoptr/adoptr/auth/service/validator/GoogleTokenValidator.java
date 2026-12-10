@@ -1,93 +1,86 @@
 package com.adoptr.adoptr.auth.service.validator;
 
+import com.adoptr.adoptr.auth.error.AuthError;
 import com.adoptr.adoptr.auth.util.AuthUser;
-import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.JWSHeader;
-import com.nimbusds.jose.JWSVerifier;
-import com.nimbusds.jose.crypto.RSASSAVerifier;
-import com.nimbusds.jose.jwk.JWK;
-import com.nimbusds.jose.jwk.JWKSet;
-import com.nimbusds.jose.jwk.RSAKey;
-import com.nimbusds.jose.util.DefaultResourceRetriever;
-import com.nimbusds.jwt.SignedJWT;
+import com.adoptr.adoptr.shared.exception.custom.ServiceUnavailableException;
+import com.adoptr.adoptr.shared.exception.custom.UnauthorizedException;
+import com.nimbusds.jose.RemoteKeySourceException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Service;
+import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
+import org.springframework.web.client.RestOperations;
+import org.springframework.web.client.RestTemplate;
 
-import java.net.URI;
-import java.net.URL;
-import java.security.interfaces.RSAPublicKey;
-import java.util.Date;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
-public class GoogleTokenValidator implements Validator {
+public class GoogleTokenValidator {
     private static final String GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+    private static final List<String> GOOGLE_ISSUERS = List.of("https://accounts.google.com", "accounts.google.com");
+    private static final String AUTHORIZED_PARTY = "azp";
 
-    private final DefaultResourceRetriever resourceRetriever =
-            new DefaultResourceRetriever(2000, 2000); // timeouts
+    private final NimbusJwtDecoder decoder;
 
-    // Cache para JWKS (Google recomienda cachear)
-    private final Map<String, RSAKey> keyCache = new ConcurrentHashMap<>();
+    @Autowired
+    public GoogleTokenValidator(@Value("${auth.google.client-id}") String clientId, Clock clock) {
+        this(clientId, clock, jwksHttpClient());
+    }
+
+    GoogleTokenValidator(String clientId, Clock clock, RestOperations http) {
+        Assert.hasText(clientId, "GOOGLE_CLIENT_ID es obligatorio");
+        decoder = NimbusJwtDecoder.withJwkSetUri(GOOGLE_JWKS_URL)
+                .jwsAlgorithm(SignatureAlgorithm.RS256)
+                .restOperations(http)
+                .build();
+        // Google también documenta un emisor sin esquema: conservar su valor literal.
+        decoder.setClaimSetConverter(MappedJwtClaimSetConverter.withDefaults(Map.of(JwtClaimNames.ISS, value -> value)));
+        JwtTimestampValidator timestamp = new JwtTimestampValidator(Duration.ZERO);
+        timestamp.setClock(clock);
+        timestamp.setAllowEmptyExpiryClaim(false);
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(timestamp,
+                new JwtClaimValidator<String>(JwtClaimNames.ISS, iss -> iss != null && GOOGLE_ISSUERS.contains(iss)),
+                new JwtClaimValidator<List<String>>(JwtClaimNames.AUD, List.of(clientId)::equals),
+                new JwtClaimValidator<Object>(AUTHORIZED_PARTY, azp -> azp == null || clientId.equals(azp)),
+                new JwtClaimValidator<String>(JwtClaimNames.SUB, StringUtils::hasText)));
+    }
 
     public AuthUser validate(String idToken) {
-
         try {
-            // Parsear token
-            SignedJWT signedJWT = SignedJWT.parse(idToken);
-            JWSHeader header = signedJWT.getHeader();
-            String keyId = header.getKeyID();
-            JWSAlgorithm algorithm = header.getAlgorithm();
-            if (!algorithm.equals(JWSAlgorithm.RS256)) {
-                throw new IllegalArgumentException("Algoritmo no soportado: " + algorithm);
+            Jwt jwt = decoder.decode(idToken);
+            return new AuthUser(jwt.getSubject(), optionalText(jwt, "email"), optionalText(jwt, "name"),
+                    optionalText(jwt, "picture"));
+        } catch (JwtException ex) {
+            // No exponer ni registrar el token o el detalle interno del decoder.
+            if (ex.getCause() instanceof RemoteKeySourceException) {
+                throw new ServiceUnavailableException(AuthError.GOOGLE_UNAVAILABLE);
             }
-
-            // Obtener clave pública desde cache o Google JWKS
-            RSAKey rsaKey = keyCache.computeIfAbsent(keyId, this::fetchKeyFromGoogle);
-            if (rsaKey == null) {
-                throw new IllegalStateException("No se encontró clave con key id: " + keyId);
-            }
-            RSAPublicKey publicKey = rsaKey.toRSAPublicKey();
-
-            // Verificar firma
-            JWSVerifier verifier = new RSASSAVerifier(publicKey);
-            if (!signedJWT.verify(verifier)) {
-                throw new SecurityException("Firma del token inválida");
-            }
-
-            // Validar expiración
-            Date expiration = signedJWT.getJWTClaimsSet().getExpirationTime();
-            if (expiration.before(new Date())) {
-                throw new SecurityException("Token expirado");
-            }
-
-            // Extraer claims
-            String sub = signedJWT.getJWTClaimsSet().getSubject();
-            String email = signedJWT.getJWTClaimsSet().getStringClaim("email");
-            String name = signedJWT.getJWTClaimsSet().getStringClaim("name");
-            String picture = signedJWT.getJWTClaimsSet().getStringClaim("picture");
-
-            return new AuthUser(sub, email, name, picture);
-
-        } catch (Exception e) {
-            throw new RuntimeException("Validate error Google ID Token: " + e.getMessage(), e);
+            throw new UnauthorizedException(AuthError.GOOGLE_TOKEN_INVALID);
         }
     }
 
-    private RSAKey fetchKeyFromGoogle(String kid) {
-        try {
-            URI uri = URI.create(GOOGLE_JWKS_URL);
-            String jwksJson = resourceRetriever
-                    .retrieveResource(uri.toURL())
-                    .getContent();
-            JWKSet jwkSet = JWKSet.parse(jwksJson);
-            for (JWK jwk : jwkSet.getKeys()) {
-                if (jwk.getKeyID().equals(kid) && jwk instanceof RSAKey rsaKey) {
-                    return rsaKey;
-                }
-            }
-            return null;
-        } catch (Exception e) {
-            throw new RuntimeException("Error descargando JWKS de Google", e);
-        }
+    private static String optionalText(Jwt jwt, String claim) {
+        return jwt.getClaims().get(claim) instanceof String text ? text : null;
+    }
+
+    private static RestTemplate jwksHttpClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(2));
+        factory.setReadTimeout(Duration.ofSeconds(2));
+        return new RestTemplate(factory);
     }
 }

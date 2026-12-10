@@ -27,6 +27,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?Completar SPRING_DATASOURCE_PASSWORD en .env.local}
       SECURITY_JWT_SECRET: ${SECURITY_JWT_SECRET:?Completar SECURITY_JWT_SECRET en .env.local}
       SECURITY_JWT_EXPIRATION: ${SECURITY_JWT_EXPIRATION:-3600000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Completar GOOGLE_CLIENT_ID en .env.local}
       SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-update}
       # Images go to ./local-images: AWS credentials never reach this container.
       IMAGE_STORAGE: local

@@ -1,9 +1,10 @@
 package com.adoptr.adoptr.auth.controller;
 
-import com.adoptr.adoptr.auth.dto.request.AuthRequestDTO;
+import com.adoptr.adoptr.auth.dto.request.GoogleLoginRequest;
 import com.adoptr.adoptr.auth.dto.response.AuthDTO;
 import com.adoptr.adoptr.auth.service.AuthService;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,9 +21,9 @@ public class AuthController {
         this.authService = authService;
     }
 
-    @PostMapping("/oauth")
-    public ResponseEntity<AuthDTO> authLogin(@Valid @RequestBody AuthRequestDTO request) {
-        AuthDTO response = authService.authenticate(request.provider(), request.token());
-        return ResponseEntity.ok(response);
+    @PostMapping("/google")
+    public ResponseEntity<AuthDTO> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request) {
+        AuthDTO session = authService.authenticateGoogle(request.idToken());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(session);
     }
 }

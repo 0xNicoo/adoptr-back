@@ -14,6 +14,7 @@ SPRING_DATASOURCE_USERNAME=postgres
 SPRING_DATASOURCE_PASSWORD=<elegí-una-contraseña>
 SECURITY_JWT_SECRET=<generá-un-secreto-nuevo>
 SECURITY_JWT_EXPIRATION=3600000
+GOOGLE_CLIENT_ID=<client-id-web-de-google>
 SPRING_JPA_HIBERNATE_DDL_AUTO=update
 PORT=8081
 ```
@@ -26,6 +27,8 @@ Reemplazá los valores entre `<...>`. La contraseña es para la base que Docker 
 - PowerShell: `[guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')`
 
 Pegá el resultado completo en `SECURITY_JWT_SECRET`. Los archivos `.env`, `.env.local` y `.env.develop` están ignorados por Git: **no subirlos ni compartir secretos**. Para evitar diferencias entre Compose y Docker, preferí valores sin comillas ni `$`.
+
+`GOOGLE_CLIENT_ID` es obligatorio en cada entorno y debe coincidir con `NEXT_PUBLIC_GOOGLE_CLIENT_ID` del frontend. Es el Client ID web autorizado para el origen del navegador; no hace falta un secreto de cliente de Google. Este cambio reemplaza `POST /auth/oauth` por `POST /auth/google`: actualizar ambos repositorios.
 
 **2. Desde `adoptr-back`, ejecutá:**
 
@@ -95,4 +98,4 @@ Los scripts construyen el mismo Dockerfile multietapa con JDK/JRE 25 y usuario s
 ./gradlew test
 ```
 
-Requieren PostgreSQL accesible y las variables de configuración exportadas. La construcción de la imagen ejecuta `bootJar`, no las pruebas.
+La suite completa requiere PostgreSQL accesible y las variables JDBC/JWT de prueba. La prueba de contexto configura un Client ID ficticio; las pruebas del validador usan claves de prueba y no llaman a Google. La construcción de la imagen ejecuta `bootJar`, no las pruebas.
