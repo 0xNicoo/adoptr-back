@@ -78,6 +78,26 @@ Vocabulario de trabajo para consensuar requisitos con el equipo. No confundir mo
 - **Baja lógica:** las fotos de una publicación dada de baja quedan guardadas junto con ella.
 - **Sin definir:** reordenar fotos o elegir portada, y cuánto tiempo conservar las fotos de publicaciones dadas de baja.
 
+### Decisión: reportes y moderación de publicaciones (Dolores, 2026-12-03)
+
+- **Dónde:** la administración tiene su propio frontend (`adoptr-admin-front`) y usa este backend, con endpoints aparte bajo `/admin/**` (Dolores, 2026-12-21; reemplaza la idea de un backend propio de la administración). Los usuarios reportan desde Adoptr; quienes moderan revisan y actúan desde la administración.
+- **Reportar:** con sesión, eligiendo un motivo de un catálogo propio de cada tipo de objeto (publicación, perfil), más un comentario opcional. No se puede reportar algo propio ni reportar dos veces lo mismo; la base lo garantiza con una restricción única por persona y objeto, no solo el código. El catálogo de motivos se carga al arrancar desde un archivo del repositorio, como el de ubicaciones: se agregan los motivos que falten y no se modifican ni borran los existentes (Dolores, 2026-12-21; reemplaza «con migraciones» hasta que haya migraciones).
+- **Solo se reportan publicaciones en adopción** (Dolores, 2026-12-21). Si una publicación reportada pasa a adoptada, sus reportes pendientes se ven en la administración y se pueden descartar, pero no se puede eliminar.
+- **Primera etapa:** solo publicaciones. Los reportes de perfiles, el umbral y el aviso al autor quedan para después (Dolores, 2026-12-21).
+- **Privacidad:** la identidad de quien reporta no se le muestra al autor y solo se expone en la administración lo necesario para moderar.
+- **Rol:** solo usuarios con rol de moderación acceden a la administración y a sus datos. El permiso lo verifica el backend en cada operación, no la interfaz. Es moderador quien tiene su email en la variable `MODERATOR_EMAILS` del servidor (Dolores, 2026-12-21).
+- **Ciclo de vida del reporte:** pendiente, resuelto o descartado, con quién y cuándo lo cerró. Al eliminar una publicación por moderación, sus reportes pendientes quedan resueltos.
+- **Eliminación por moderación:** es distinta de la baja que hace el dueño y queda registrado quién la hizo, cuándo y por qué. Es **reversible**: quien modera puede restaurar la publicación. Una publicación **adoptada no se puede eliminar** por moderación, igual que en la baja del dueño.
+- **Aviso al autor:** se le avisa cuando se elimina su publicación. No hay apelación por ahora.
+- **Umbral:** a partir de cierta cantidad de reportes la publicación se trata automáticamente (por ejemplo, se oculta hasta que alguien la revise).
+- **Sin definir:**
+  - El texto del aviso al autor y por qué canal llega: hoy no hay notificaciones en la app ni fuera de ella.
+  - El valor del umbral y qué pasa al alcanzarlo: ¿se oculta o solo se prioriza en la administración? ¿Cuentan los reportes descartados?
+  - Qué ve el autor de una publicación eliminada por moderación: ¿desaparece de «mis publicaciones», como la baja propia, o aparece marcada?
+  - Si al restaurar se avisa al autor y si los reportes resueltos se reabren.
+  - Cómo cerrar el hueco de una publicación reportada que su autor marca como adoptada: así queda fuera del alcance de la moderación.
+  - Reportes de perfiles: qué acción se toma sobre un perfil reportado.
+
 `LOST` y `SERVICE` son otras categorías contempladas por el modelo de publicaciones, pero su alcance respecto del MVP debe definirse explícitamente.
 
 ## Estado observado del código (no requisitos aprobados)
