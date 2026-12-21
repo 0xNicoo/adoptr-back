@@ -38,7 +38,7 @@ public class AdoptionSummaries {
         });
     }
 
-    private Map<Long, String> coverUrls(List<AdoptionPublication> publications) {
+    public Map<Long, String> coverUrls(List<AdoptionPublication> publications) {
         if (publications.isEmpty()) {
             return Map.of();
         }

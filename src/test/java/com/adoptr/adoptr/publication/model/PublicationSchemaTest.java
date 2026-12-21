@@ -38,7 +38,7 @@ class PublicationSchemaTest {
 
         assertThat(nullableByColumn).containsOnlyKeys(
                 "id", "type", "description", "user_id", "locality_id",
-                "created_at", "updated_at", "deleted_at");
+                "created_at", "updated_at", "deleted_at", "moderation_removed_at");
         assertThat(nullableByColumn)
                 .containsEntry("type", "NO")
                 .containsEntry("description", "NO")
@@ -46,6 +46,7 @@ class PublicationSchemaTest {
                 .containsEntry("created_at", "NO")
                 .containsEntry("updated_at", "NO")
                 .containsEntry("locality_id", "YES")
-                .containsEntry("deleted_at", "YES");
+                .containsEntry("deleted_at", "YES")
+                .containsEntry("moderation_removed_at", "YES");
     }
 }

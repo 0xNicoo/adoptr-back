@@ -24,4 +24,7 @@ public interface AdoptionPublicationRepository extends JpaRepository<AdoptionPub
     @EntityGraph(attributePaths = {"locality", "locality.province"})
     Page<AdoptionPublication> findByAuthorIdAndStatusAndDeletedAtIsNull(Long authorId, AdoptionStatus status,
                                                                         Pageable pageable);
+
+    @EntityGraph(attributePaths = {"locality", "locality.province"})
+    Page<AdoptionPublication> findByModerationRemovedAtIsNotNull(Pageable pageable);
 }
