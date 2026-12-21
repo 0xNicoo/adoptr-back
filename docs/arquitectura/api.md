@@ -214,6 +214,7 @@ Endpoints de la administración (`adoptr-admin-front`). Decisiones en [dominio](
 | Método y ruta | Request | Respuesta | Errores |
 | --- | --- | --- | --- |
 | `GET /admin/me` | — | 200 `{ "id": number, "name": string, "email": string }` del moderador. Sirve para que la administración confirme el acceso después del login. | 403 `ACCESS_DENIED` |
+| `GET /admin/reported-publications?filter=PENDING\|REMOVED&page=0&pageSize=20` | `filter` opcional, por defecto `PENDING`. `page` desde 0 y `pageSize` de 1 a 50, como en los demás listados. | 200 `Page<{ "publication": AdoptionSummaryDTO, "state": "ACTIVE"\|"DELETED_BY_OWNER"\|"REMOVED_BY_MODERATION", "pendingReports": number, "lastReportedAt": string \| null }>`. `PENDING`: publicaciones con al menos un reporte pendiente, también las dadas de baja por su dueño, de la que más reportes pendientes tiene a la que menos y, a igual cantidad, por el reporte pendiente más reciente. `REMOVED`: publicaciones eliminadas por moderación, de la eliminación más reciente a la más vieja; `pendingReports` es 0 y `lastReportedAt` es `null` si no les quedan reportes pendientes. | 400 `VALIDATION_ERROR` si `filter`, `page` o `pageSize` no son válidos; 403 `ACCESS_DENIED` |
 
 ## Formato de errores
 

@@ -50,4 +50,7 @@ public abstract class Publication {
 
     /** {@code null} mientras la publicación está activa; con valor, fue dada de baja (borrado lógico). */
     private LocalDateTime deletedAt;
+
+    @Column(name = "moderation_removed_at")
+    private LocalDateTime moderationRemovedAt;
 }

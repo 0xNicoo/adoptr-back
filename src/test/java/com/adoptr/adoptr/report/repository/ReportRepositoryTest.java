@@ -23,12 +23,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -115,13 +119,23 @@ class ReportRepositoryTest {
     }
 
     private Report report(User reporter, AdoptionPublication publication) {
+        return report(reporter, publication, ReportStatus.PENDING, T0);
+    }
+
+    private Report report(User reporter, AdoptionPublication publication, ReportStatus status, LocalDateTime createdAt) {
         Report report = new Report();
         report.setPublication(publication);
         report.setReporter(reporter);
         report.setReason(reason);
-        report.setStatus(ReportStatus.PENDING);
-        report.setCreatedAt(T0);
+        report.setStatus(status);
+        report.setCreatedAt(createdAt);
         return report;
+    }
+
+    private List<PendingReportSummary> pendingOf(Set<Long> publicationIds) {
+        return repository.findPendingSummaries(PageRequest.of(0, 50)).getContent().stream()
+                .filter(summary -> publicationIds.contains(summary.publicationId()))
+                .toList();
     }
 
     @Test
@@ -140,5 +154,54 @@ class ReportRepositoryTest {
 
         assertThat(repository.existsByReporterIdAndPublicationId(reporter.getId(), luna.getId())).isTrue();
         assertThat(repository.existsByReporterIdAndPublicationId(other.getId(), luna.getId())).isFalse();
+    }
+
+    @Test
+    void resumenDePendientesOrdenadoPorCantidad() {
+        AdoptionPublication a = publication("A");
+        AdoptionPublication b = publication("B");
+        repository.save(report(reporter, a, ReportStatus.PENDING, T0));
+        repository.save(report(reporter, b, ReportStatus.PENDING, T0.plusHours(1)));
+        repository.save(report(other, b, ReportStatus.PENDING, T0.plusHours(3)));
+        repository.save(report(owner, b, ReportStatus.DISMISSED, T0.plusHours(5)));
+        repository.flush();
+
+        List<PendingReportSummary> summaries = pendingOf(Set.of(a.getId(), b.getId()));
+
+        assertThat(summaries).extracting(PendingReportSummary::publicationId).containsExactly(b.getId(), a.getId());
+        assertThat(summaries).extracting(PendingReportSummary::pendingReports).containsExactly(2L, 1L);
+        assertThat(summaries.getFirst().lastReportedAt()).isEqualTo(T0.plusHours(3));
+    }
+
+    @Test
+    void publicacionSinPendientesNoAparece() {
+        AdoptionPublication c = publication("C");
+        repository.saveAndFlush(report(reporter, c, ReportStatus.RESOLVED, T0));
+
+        assertThat(pendingOf(Set.of(c.getId()))).isEmpty();
+    }
+
+    @Test
+    void incluyeLasDadasDeBajaPorElDueno() {
+        AdoptionPublication a = publication("A");
+        a.setDeletedAt(T0.plusDays(1));
+        adoptionRepository.save(a);
+        repository.saveAndFlush(report(reporter, a));
+
+        assertThat(pendingOf(Set.of(a.getId()))).hasSize(1);
+    }
+
+    @Test
+    void cuentaPendientesDeLasPublicacionesPedidas() {
+        AdoptionPublication a = publication("A");
+        AdoptionPublication b = publication("B");
+        repository.save(report(reporter, a));
+        repository.save(report(other, a));
+        repository.save(report(reporter, b, ReportStatus.RESOLVED, T0));
+        repository.flush();
+
+        assertThat(repository.countPendingByPublicationIds(List.of(a.getId(), b.getId())))
+                .extracting(PendingReportSummary::publicationId, PendingReportSummary::pendingReports)
+                .containsExactly(tuple(a.getId(), 2L));
     }
 }

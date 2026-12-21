@@ -1,23 +1,99 @@
 package com.adoptr.adoptr.moderation.service.impl;
 
+import com.adoptr.adoptr.adoption.dto.response.AdoptionSummaryDTO;
+import com.adoptr.adoptr.adoption.mapper.AdoptionMapper;
+import com.adoptr.adoptr.adoption.model.AdoptionPublication;
+import com.adoptr.adoptr.adoption.repository.AdoptionPublicationRepository;
+import com.adoptr.adoptr.adoption.service.impl.AdoptionSummaries;
 import com.adoptr.adoptr.moderation.dto.response.ModeratorDTO;
+import com.adoptr.adoptr.moderation.dto.response.ReportedPublicationDTO;
+import com.adoptr.adoptr.moderation.model.PublicationModerationState;
+import com.adoptr.adoptr.moderation.model.ReportedFilter;
 import com.adoptr.adoptr.moderation.service.ModerationService;
 import com.adoptr.adoptr.moderation.service.ModeratorAccess;
+import com.adoptr.adoptr.report.repository.PendingReportSummary;
+import com.adoptr.adoptr.report.repository.ReportRepository;
+import com.adoptr.adoptr.shared.dto.PageDTO;
+import com.adoptr.adoptr.shared.util.Paging;
 import com.adoptr.adoptr.user.model.User;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class ModerationServiceImpl implements ModerationService {
 
     private final ModeratorAccess moderatorAccess;
+    private final ReportRepository reportRepository;
+    private final AdoptionPublicationRepository adoptionRepository;
+    private final AdoptionSummaries summaries;
+    private final Clock clock;
 
-    public ModerationServiceImpl(ModeratorAccess moderatorAccess) {
+    public ModerationServiceImpl(ModeratorAccess moderatorAccess,
+                                 ReportRepository reportRepository,
+                                 AdoptionPublicationRepository adoptionRepository,
+                                 AdoptionSummaries summaries,
+                                 Clock clock) {
         this.moderatorAccess = moderatorAccess;
+        this.reportRepository = reportRepository;
+        this.adoptionRepository = adoptionRepository;
+        this.summaries = summaries;
+        this.clock = clock;
     }
 
     @Override
     public ModeratorDTO me() {
         User moderator = moderatorAccess.requireModerator();
         return new ModeratorDTO(moderator.getId(), moderator.getName(), moderator.getEmail());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageDTO<ReportedPublicationDTO> reportedPublications(ReportedFilter filter, int page, int pageSize) {
+        moderatorAccess.requireModerator();
+        return filter == ReportedFilter.REMOVED ? removed(page, pageSize) : pending(page, pageSize);
+    }
+
+    private PageDTO<ReportedPublicationDTO> pending(int page, int pageSize) {
+        Page<PendingReportSummary> summaryPage = reportRepository.findPendingSummaries(
+                Paging.pageable(page, pageSize, Sort.unsorted()));
+        List<Long> ids = summaryPage.getContent().stream().map(PendingReportSummary::publicationId).toList();
+        Map<Long, AdoptionPublication> publications = adoptionRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(AdoptionPublication::getId, Function.identity()));
+        Map<Long, String> covers = summaries.coverUrls(List.copyOf(publications.values()));
+        YearMonth current = YearMonth.now(clock);
+        return PageDTO.from(summaryPage, summary -> toItem(publications.get(summary.publicationId()), summary,
+                covers, current));
+    }
+
+    private PageDTO<ReportedPublicationDTO> removed(int page, int pageSize) {
+        Page<AdoptionPublication> publicationPage = adoptionRepository.findByModerationRemovedAtIsNotNull(
+                Paging.pageable(page, pageSize, Sort.by(Sort.Order.desc("moderationRemovedAt"), Sort.Order.desc("id"))));
+        List<AdoptionPublication> publications = publicationPage.getContent();
+        Map<Long, PendingReportSummary> pending = publications.isEmpty() ? Map.of()
+                : reportRepository.countPendingByPublicationIds(
+                        publications.stream().map(AdoptionPublication::getId).toList()).stream()
+                .collect(Collectors.toMap(PendingReportSummary::publicationId, Function.identity()));
+        Map<Long, String> covers = summaries.coverUrls(publications);
+        YearMonth current = YearMonth.now(clock);
+        return PageDTO.from(publicationPage, publication -> toItem(publication, pending.get(publication.getId()),
+                covers, current));
+    }
+
+    private static ReportedPublicationDTO toItem(AdoptionPublication publication, PendingReportSummary summary,
+                                                 Map<Long, String> covers, YearMonth current) {
+        AdoptionSummaryDTO card = AdoptionMapper.toSummary(publication, current);
+        card.setCoverPhotoUrl(covers.get(publication.getId()));
+        return new ReportedPublicationDTO(card, PublicationModerationState.of(publication),
+                summary == null ? 0 : summary.pendingReports(),
+                summary == null ? null : summary.lastReportedAt());
     }
 }
