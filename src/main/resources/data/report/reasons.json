@@ -1,0 +1,8 @@
+[
+  {"code": "MISLEADING", "target": "PUBLICATION", "label": "Contenido engañoso o falso", "description": "La publicación contiene información errónea o deliberadamente falsa."},
+  {"code": "NOT_AVAILABLE", "target": "PUBLICATION", "label": "Animal no disponible", "description": "El animal ya no está disponible o la información es obsoleta."},
+  {"code": "SPAM", "target": "PUBLICATION", "label": "Spam o contenido irrelevante", "description": "La publicación se usa para publicidad o no está relacionada con la adopción."},
+  {"code": "INAPPROPRIATE", "target": "PUBLICATION", "label": "Contenido inapropiado", "description": "La publicación contiene imágenes, lenguaje o información ofensiva o inapropiada."},
+  {"code": "FRAUD", "target": "PUBLICATION", "label": "Fraude", "description": "Sospecha de estafa o intento de engañar a los usuarios."},
+  {"code": "ANIMAL_ABUSE", "target": "PUBLICATION", "label": "Maltrato animal", "description": "La publicación sugiere o muestra signos de maltrato o negligencia animal."}
+]
