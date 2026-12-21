@@ -8,12 +8,14 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDate;
 
 /** Ficha de una mascota en adopción. Las reglas (tamaño según especie, fechas, estado) las aplica el servicio. */
 @Entity
 @Table(name = "adoption_publication")
+@DynamicUpdate
 @Getter
 @Setter
 public class AdoptionPublication extends Publication {

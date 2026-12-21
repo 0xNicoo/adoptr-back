@@ -5,6 +5,7 @@ import com.adoptr.adoptr.user.model.User;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDateTime;
 
@@ -14,6 +15,7 @@ import java.time.LocalDateTime;
  */
 @Entity
 @Inheritance(strategy = InheritanceType.JOINED)
+@DynamicUpdate
 @Getter
 @Setter
 public abstract class Publication {
