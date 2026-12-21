@@ -25,7 +25,9 @@ import com.adoptr.adoptr.profile.repository.ProfilePhotoRepository;
 import com.adoptr.adoptr.profile.repository.ProfileRepository;
 import com.adoptr.adoptr.publication.error.PublicationError;
 import com.adoptr.adoptr.publication.repository.PublicationPhotoRepository;
+import com.adoptr.adoptr.report.error.ReportError;
 import com.adoptr.adoptr.report.model.Report;
+import com.adoptr.adoptr.report.model.ReportStatus;
 import com.adoptr.adoptr.report.repository.PendingReportSummary;
 import com.adoptr.adoptr.report.repository.ReportRepository;
 import com.adoptr.adoptr.shared.dto.PageDTO;
@@ -146,6 +148,21 @@ public class ModerationServiceImpl implements ModerationService {
         publication.setModerationRemovedAt(null);
         adoptionRepository.save(publication);
         saveAction(publication, moderator, ModerationActionType.RESTORED, null, LocalDateTime.now(clock));
+    }
+
+    @Override
+    @Transactional
+    public void dismissReport(Long reportId) {
+        User moderator = moderatorAccess.requireModerator();
+        Report report = reportRepository.findById(reportId)
+                .orElseThrow(() -> new NotFoundException(ReportError.NOT_FOUND));
+        if (report.getStatus() != ReportStatus.PENDING) {
+            throw new ConflictException(ReportError.NOT_PENDING);
+        }
+        report.setStatus(ReportStatus.DISMISSED);
+        report.setClosedAt(LocalDateTime.now(clock));
+        report.setClosedBy(moderator);
+        reportRepository.save(report);
     }
 
     private AdoptionPublication findPublication(Long publicationId) {

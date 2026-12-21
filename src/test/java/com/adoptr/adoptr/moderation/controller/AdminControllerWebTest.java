@@ -266,4 +266,22 @@ class AdminControllerWebTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
+
+    @Test
+    void descartarDa204() throws Exception {
+        Report report = new Report();
+        report.setId(5L);
+        report.setStatus(ReportStatus.PENDING);
+        when(reportRepository.findById(5L)).thenReturn(Optional.of(report));
+
+        mockMvc.perform(post("/admin/reports/5/dismissal").header("Authorization", bearer(MODERATOR_ID)))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void descartarRechazaANoModerador() throws Exception {
+        mockMvc.perform(post("/admin/reports/5/dismissal").header("Authorization", bearer(USER_ID)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+    }
 }

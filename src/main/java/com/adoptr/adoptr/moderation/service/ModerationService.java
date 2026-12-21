@@ -18,4 +18,6 @@ public interface ModerationService {
     void remove(Long publicationId, RemovalDTOin request);
 
     void restore(Long publicationId);
+
+    void dismissReport(Long reportId);
 }

@@ -392,4 +392,72 @@ class ModerationServiceImplTest {
         assertThatThrownBy(() -> service.restore(1L)).isInstanceOf(ForbiddenException.class);
         verifyNoInteractions(adoptionRepository, reportRepository, actionRepository);
     }
+
+    private Report pendingReport(AdoptionPublication publication) {
+        Report report = report(5L, "FRAUD", T0);
+        report.setPublication(publication);
+        when(reportRepository.findById(5L)).thenReturn(Optional.of(report));
+        return report;
+    }
+
+    @Test
+    void descartarCierraElReporte() {
+        Report report = pendingReport(publication(1L, "Luna"));
+
+        service.dismissReport(5L);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DISMISSED);
+        assertThat(report.getClosedAt()).isEqualTo(NOW);
+        assertThat(report.getClosedBy()).isSameAs(moderator);
+    }
+
+    @Test
+    void descartarEnUnaDadaDeBajaPorElDueno() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(T0);
+        Report report = pendingReport(luna);
+
+        service.dismissReport(5L);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DISMISSED);
+    }
+
+    @Test
+    void descartarEnUnaAdoptada() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setStatus(AdoptionStatus.ADOPTED);
+        Report report = pendingReport(luna);
+
+        service.dismissReport(5L);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DISMISSED);
+    }
+
+    @Test
+    void descartarCerrado() {
+        Report report = pendingReport(publication(1L, "Luna"));
+        report.setStatus(ReportStatus.RESOLVED);
+
+        assertThatThrownBy(() -> service.dismissReport(5L))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "REPORT_NOT_PENDING");
+        assertThat(report.getClosedBy()).isNull();
+    }
+
+    @Test
+    void descartarInexistente() {
+        when(reportRepository.findById(5L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.dismissReport(5L))
+                .isInstanceOf(NotFoundException.class)
+                .hasFieldOrPropertyWithValue("code", "REPORT_NOT_FOUND");
+    }
+
+    @Test
+    void descartarExigeModerador() {
+        when(moderatorAccess.requireModerator()).thenThrow(new ForbiddenException(CommonError.ACCESS_DENIED));
+
+        assertThatThrownBy(() -> service.dismissReport(5L)).isInstanceOf(ForbiddenException.class);
+        verifyNoInteractions(reportRepository);
+    }
 }

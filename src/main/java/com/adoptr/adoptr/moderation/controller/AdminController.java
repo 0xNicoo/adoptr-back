@@ -59,4 +59,10 @@ public class AdminController {
     public void restore(@PathVariable Long id) {
         moderationService.restore(id);
     }
+
+    @PostMapping("/reports/{id}/dismissal")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void dismissReport(@PathVariable Long id) {
+        moderationService.dismissReport(id);
+    }
 }
