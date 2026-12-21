@@ -35,6 +35,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -48,7 +49,9 @@ import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -216,6 +219,50 @@ class AdminControllerWebTest {
     @Test
     void detalleRechazaANoModerador() throws Exception {
         mockMvc.perform(get("/admin/publications/1").header("Authorization", bearer(USER_ID)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+    }
+
+    @Test
+    void eliminarDa204() throws Exception {
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        mockMvc.perform(post("/admin/publications/1/removal").header("Authorization", bearer(MODERATOR_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\": \"Estafa\"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void eliminarSinMotivoDa400() throws Exception {
+        mockMvc.perform(post("/admin/publications/1/removal").header("Authorization", bearer(MODERATOR_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\": \"  \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void motivoDe501Da400() throws Exception {
+        mockMvc.perform(post("/admin/publications/1/removal").header("Authorization", bearer(MODERATOR_ID))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\": \"" + "a".repeat(501) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void restaurarDa204() throws Exception {
+        luna.setDeletedAt(T0);
+        luna.setModerationRemovedAt(T0);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        mockMvc.perform(delete("/admin/publications/1/removal").header("Authorization", bearer(MODERATOR_ID)))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void eliminarRechazaANoModerador() throws Exception {
+        mockMvc.perform(post("/admin/publications/1/removal").header("Authorization", bearer(USER_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\": \"Estafa\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }

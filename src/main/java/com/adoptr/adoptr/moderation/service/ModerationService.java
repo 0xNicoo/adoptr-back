@@ -1,5 +1,6 @@
 package com.adoptr.adoptr.moderation.service;
 
+import com.adoptr.adoptr.moderation.dto.request.RemovalDTOin;
 import com.adoptr.adoptr.moderation.dto.response.ModeratedPublicationDTO;
 import com.adoptr.adoptr.moderation.dto.response.ModeratorDTO;
 import com.adoptr.adoptr.moderation.dto.response.ReportedPublicationDTO;
@@ -13,4 +14,8 @@ public interface ModerationService {
     PageDTO<ReportedPublicationDTO> reportedPublications(ReportedFilter filter, int page, int pageSize);
 
     ModeratedPublicationDTO publication(Long publicationId);
+
+    void remove(Long publicationId, RemovalDTOin request);
+
+    void restore(Long publicationId);
 }

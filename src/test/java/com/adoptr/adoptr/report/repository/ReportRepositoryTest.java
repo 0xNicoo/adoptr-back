@@ -19,6 +19,7 @@ import com.adoptr.adoptr.user.model.User;
 import com.adoptr.adoptr.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -57,6 +58,9 @@ class ReportRepositoryTest {
 
     @Autowired
     private LocalityRepository localityRepository;
+
+    @Autowired
+    private EntityManager entityManager;
 
     private Locality locality;
     private User owner;
@@ -203,5 +207,27 @@ class ReportRepositoryTest {
         assertThat(repository.countPendingByPublicationIds(List.of(a.getId(), b.getId())))
                 .extracting(PendingReportSummary::publicationId, PendingReportSummary::pendingReports)
                 .containsExactly(tuple(a.getId(), 2L));
+    }
+
+    @Test
+    void resolvePendingSoloTocaLosPendientesDeEsaPublicacion() {
+        AdoptionPublication a = publication("A");
+        AdoptionPublication b = publication("B");
+        Report pendingA = repository.save(report(reporter, a));
+        Report dismissedA = repository.save(report(other, a, ReportStatus.DISMISSED, T0));
+        Report pendingB = repository.save(report(reporter, b));
+        repository.flush();
+        LocalDateTime closedAt = T0.plusDays(1);
+
+        int resolved = repository.resolvePending(a.getId(), owner, closedAt);
+        entityManager.clear();
+
+        assertThat(resolved).isEqualTo(1);
+        Report reloadedA = repository.findById(pendingA.getId()).orElseThrow();
+        assertThat(reloadedA.getStatus()).isEqualTo(ReportStatus.RESOLVED);
+        assertThat(reloadedA.getClosedAt()).isEqualTo(closedAt);
+        assertThat(reloadedA.getClosedBy().getId()).isEqualTo(owner.getId());
+        assertThat(repository.findById(dismissedA.getId()).orElseThrow().getStatus()).isEqualTo(ReportStatus.DISMISSED);
+        assertThat(repository.findById(pendingB.getId()).orElseThrow().getStatus()).isEqualTo(ReportStatus.PENDING);
     }
 }

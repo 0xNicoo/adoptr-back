@@ -6,6 +6,7 @@ import com.adoptr.adoptr.adoption.model.PetSex;
 import com.adoptr.adoptr.adoption.model.Species;
 import com.adoptr.adoptr.adoption.repository.AdoptionPublicationRepository;
 import com.adoptr.adoptr.adoption.service.impl.AdoptionSummaries;
+import com.adoptr.adoptr.moderation.dto.request.RemovalDTOin;
 import com.adoptr.adoptr.moderation.dto.response.ModeratedPublicationDTO;
 import com.adoptr.adoptr.moderation.dto.response.ReportedPublicationDTO;
 import com.adoptr.adoptr.moderation.model.ModerationAction;
@@ -27,6 +28,7 @@ import com.adoptr.adoptr.report.repository.PendingReportSummary;
 import com.adoptr.adoptr.report.repository.ReportRepository;
 import com.adoptr.adoptr.shared.config.ClockConfig;
 import com.adoptr.adoptr.shared.dto.PageDTO;
+import com.adoptr.adoptr.shared.exception.custom.ConflictException;
 import com.adoptr.adoptr.shared.exception.custom.ForbiddenException;
 import com.adoptr.adoptr.shared.exception.custom.NotFoundException;
 import com.adoptr.adoptr.shared.exception.error.CommonError;
@@ -34,6 +36,7 @@ import com.adoptr.adoptr.shared.storage.ImageStorage;
 import com.adoptr.adoptr.user.model.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -50,7 +53,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -258,5 +264,132 @@ class ModerationServiceImplTest {
 
         assertThatThrownBy(() -> service.publication(1L)).isInstanceOf(ForbiddenException.class);
         verifyNoInteractions(adoptionRepository, reportRepository);
+    }
+
+    private static RemovalDTOin removal(String reason) {
+        RemovalDTOin request = new RemovalDTOin();
+        request.setReason(reason);
+        return request;
+    }
+
+    private ModerationAction savedAction() {
+        ArgumentCaptor<ModerationAction> captor = ArgumentCaptor.forClass(ModerationAction.class);
+        verify(actionRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    void eliminarMarcaBajaYResuelveReportes() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        service.remove(1L, removal("  Estafa  "));
+
+        assertThat(luna.getDeletedAt()).isEqualTo(NOW);
+        assertThat(luna.getModerationRemovedAt()).isEqualTo(NOW);
+        assertThat(luna.getUpdatedAt()).isEqualTo(T0);
+        verify(reportRepository).resolvePending(1L, moderator, NOW);
+        ModerationAction action = savedAction();
+        assertThat(action.getType()).isEqualTo(ModerationActionType.REMOVED);
+        assertThat(action.getReason()).isEqualTo("Estafa");
+        assertThat(action.getCreatedAt()).isEqualTo(NOW);
+        assertThat(action.getModerator()).isSameAs(moderator);
+        assertThat(action.getPublication()).isSameAs(luna);
+    }
+
+    @Test
+    void eliminarAdoptada() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setStatus(AdoptionStatus.ADOPTED);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        assertThatThrownBy(() -> service.remove(1L, removal("Estafa")))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "MODERATION_ADOPTED_NOT_REMOVABLE");
+        assertThat(luna.getDeletedAt()).isNull();
+        verify(reportRepository, never()).resolvePending(any(), any(), any());
+    }
+
+    @Test
+    void eliminarDadaDeBajaPorElDueno() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(T0);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        assertThatThrownBy(() -> service.remove(1L, removal("Estafa")))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "MODERATION_NOT_ACTIVE");
+        assertThat(luna.getModerationRemovedAt()).isNull();
+    }
+
+    @Test
+    void eliminarYaEliminada() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(T0);
+        luna.setModerationRemovedAt(T0);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        assertThatThrownBy(() -> service.remove(1L, removal("Estafa")))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "MODERATION_NOT_ACTIVE");
+    }
+
+    @Test
+    void eliminarInexistente() {
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.remove(1L, removal("Estafa")))
+                .isInstanceOf(NotFoundException.class)
+                .hasFieldOrPropertyWithValue("code", "PUBLICATION_NOT_FOUND");
+    }
+
+    @Test
+    void restaurarLimpiaLasMarcas() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(T0);
+        luna.setModerationRemovedAt(T0);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        service.restore(1L);
+
+        assertThat(luna.getDeletedAt()).isNull();
+        assertThat(luna.getModerationRemovedAt()).isNull();
+        assertThat(luna.getUpdatedAt()).isEqualTo(T0);
+        ModerationAction action = savedAction();
+        assertThat(action.getType()).isEqualTo(ModerationActionType.RESTORED);
+        assertThat(action.getReason()).isNull();
+        assertThat(action.getCreatedAt()).isEqualTo(NOW);
+        verify(reportRepository, never()).resolvePending(any(), any(), any());
+    }
+
+    @Test
+    void restaurarBajaDelDueno() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(T0);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        assertThatThrownBy(() -> service.restore(1L))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "MODERATION_NOT_REMOVED");
+        assertThat(luna.getDeletedAt()).isEqualTo(T0);
+        verify(actionRepository, never()).save(any());
+    }
+
+    @Test
+    void restaurarActiva() {
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(publication(1L, "Luna")));
+
+        assertThatThrownBy(() -> service.restore(1L))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "MODERATION_NOT_REMOVED");
+    }
+
+    @Test
+    void eliminarYRestaurarExigenModerador() {
+        when(moderatorAccess.requireModerator()).thenThrow(new ForbiddenException(CommonError.ACCESS_DENIED));
+
+        assertThatThrownBy(() -> service.remove(1L, removal("Estafa"))).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.restore(1L)).isInstanceOf(ForbiddenException.class);
+        verifyNoInteractions(adoptionRepository, reportRepository, actionRepository);
     }
 }

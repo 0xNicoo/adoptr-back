@@ -4,13 +4,18 @@ import com.adoptr.adoptr.adoption.dto.response.AdoptionSummaryDTO;
 import com.adoptr.adoptr.adoption.dto.response.OwnerDTO;
 import com.adoptr.adoptr.adoption.mapper.AdoptionMapper;
 import com.adoptr.adoptr.adoption.model.AdoptionPublication;
+import com.adoptr.adoptr.adoption.model.AdoptionStatus;
 import com.adoptr.adoptr.adoption.repository.AdoptionPublicationRepository;
 import com.adoptr.adoptr.adoption.service.impl.AdoptionSummaries;
+import com.adoptr.adoptr.moderation.dto.request.RemovalDTOin;
 import com.adoptr.adoptr.moderation.dto.response.ModeratedPublicationDTO;
 import com.adoptr.adoptr.moderation.dto.response.ModeratedReportDTO;
 import com.adoptr.adoptr.moderation.dto.response.ModeratorDTO;
 import com.adoptr.adoptr.moderation.dto.response.RemovalDTO;
 import com.adoptr.adoptr.moderation.dto.response.ReportedPublicationDTO;
+import com.adoptr.adoptr.moderation.error.ModerationError;
+import com.adoptr.adoptr.moderation.model.ModerationAction;
+import com.adoptr.adoptr.moderation.model.ModerationActionType;
 import com.adoptr.adoptr.moderation.model.PublicationModerationState;
 import com.adoptr.adoptr.moderation.model.ReportedFilter;
 import com.adoptr.adoptr.moderation.repository.ModerationActionRepository;
@@ -24,6 +29,7 @@ import com.adoptr.adoptr.report.model.Report;
 import com.adoptr.adoptr.report.repository.PendingReportSummary;
 import com.adoptr.adoptr.report.repository.ReportRepository;
 import com.adoptr.adoptr.shared.dto.PageDTO;
+import com.adoptr.adoptr.shared.exception.custom.ConflictException;
 import com.adoptr.adoptr.shared.exception.custom.NotFoundException;
 import com.adoptr.adoptr.shared.storage.ImageStorage;
 import com.adoptr.adoptr.shared.util.Paging;
@@ -34,6 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
@@ -93,8 +100,7 @@ public class ModerationServiceImpl implements ModerationService {
     @Transactional(readOnly = true)
     public ModeratedPublicationDTO publication(Long publicationId) {
         moderatorAccess.requireModerator();
-        AdoptionPublication publication = adoptionRepository.findById(publicationId)
-                .orElseThrow(() -> new NotFoundException(PublicationError.NOT_FOUND));
+        AdoptionPublication publication = findPublication(publicationId);
         List<String> photoUrls = photoRepository.findByPublicationIdOrderBySortOrderAsc(publicationId).stream()
                 .map(photo -> imageStorage.publicUrl(photo.getS3Key()))
                 .toList();
@@ -107,6 +113,55 @@ public class ModerationServiceImpl implements ModerationService {
                 .toList();
         return new ModeratedPublicationDTO(card, publication.getDescription(), photoUrls, owner(publication), state,
                 state == PublicationModerationState.REMOVED_BY_MODERATION ? removal(publicationId) : null, reports);
+    }
+
+    @Override
+    @Transactional
+    public void remove(Long publicationId, RemovalDTOin request) {
+        User moderator = moderatorAccess.requireModerator();
+        AdoptionPublication publication = findPublication(publicationId);
+        if (publication.getModerationRemovedAt() != null || publication.getDeletedAt() != null) {
+            throw new ConflictException(ModerationError.NOT_ACTIVE);
+        }
+        if (publication.getStatus() == AdoptionStatus.ADOPTED) {
+            throw new ConflictException(ModerationError.ADOPTED_NOT_REMOVABLE);
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        publication.setDeletedAt(now);
+        publication.setModerationRemovedAt(now);
+        adoptionRepository.save(publication);
+        reportRepository.resolvePending(publicationId, moderator, now);
+        saveAction(publication, moderator, ModerationActionType.REMOVED, request.getReason().trim(), now);
+    }
+
+    @Override
+    @Transactional
+    public void restore(Long publicationId) {
+        User moderator = moderatorAccess.requireModerator();
+        AdoptionPublication publication = findPublication(publicationId);
+        if (publication.getModerationRemovedAt() == null) {
+            throw new ConflictException(ModerationError.NOT_REMOVED);
+        }
+        publication.setDeletedAt(null);
+        publication.setModerationRemovedAt(null);
+        adoptionRepository.save(publication);
+        saveAction(publication, moderator, ModerationActionType.RESTORED, null, LocalDateTime.now(clock));
+    }
+
+    private AdoptionPublication findPublication(Long publicationId) {
+        return adoptionRepository.findById(publicationId)
+                .orElseThrow(() -> new NotFoundException(PublicationError.NOT_FOUND));
+    }
+
+    private void saveAction(AdoptionPublication publication, User moderator, ModerationActionType type, String reason,
+                            LocalDateTime createdAt) {
+        ModerationAction action = new ModerationAction();
+        action.setPublication(publication);
+        action.setModerator(moderator);
+        action.setType(type);
+        action.setReason(reason);
+        action.setCreatedAt(createdAt);
+        actionRepository.save(action);
     }
 
     private OwnerDTO owner(AdoptionPublication publication) {
