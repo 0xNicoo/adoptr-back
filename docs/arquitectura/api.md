@@ -198,6 +198,14 @@ client.activate();
 
 Límite actual: el broker vive en memoria del backend, así que funciona con una sola instancia. Con varias instancias, pasar a un broker externo (RabbitMQ, ActiveMQ) con `enableStompBrokerRelay`; el contrato para el front no cambia.
 
+### Reportes
+
+Una persona con sesión reporta una publicación de adopción ajena, eligiendo un motivo del catálogo. Hoy solo se reportan publicaciones. Decisiones en [dominio](../producto/dominio-y-alcance.md). Todas las rutas requieren Bearer y responden 401 `UNAUTHENTICATED` sin token válido.
+
+| Método y ruta | Request | Respuesta | Errores |
+| --- | --- | --- | --- |
+| `GET /reports/reasons` | — | 200 `[{ "code": string, "label": string, "description": string }]`: los motivos para reportar una publicación, en el orden en que se muestran. `code` es estable y es lo que se envía al reportar. El catálogo se carga al arrancar desde `src/main/resources/data/report/reasons.json`: se agregan los códigos que falten y no se modifican ni borran los existentes. | — |
+
 ### Moderación
 
 Endpoints de la administración (`adoptr-admin-front`). Decisiones en [dominio](../producto/dominio-y-alcance.md). Todas las rutas `/admin/**` requieren Bearer (401 `UNAUTHENTICATED` sin token válido) y que el usuario del token sea moderador: si su email no está en `MODERATOR_EMAILS` (separados por coma, sin distinguir mayúsculas ni espacios), responden 403 `ACCESS_DENIED`. El rol no viaja en el JWT ni se guarda en la base: se calcula en cada request a partir del email del usuario, así que sacar un email de la variable corta el acceso al reiniciar el backend. Variable vacía o sin definir: nadie es moderador.
