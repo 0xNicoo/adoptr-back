@@ -6,17 +6,31 @@ import com.adoptr.adoptr.adoption.model.PetSex;
 import com.adoptr.adoptr.adoption.model.Species;
 import com.adoptr.adoptr.adoption.repository.AdoptionPublicationRepository;
 import com.adoptr.adoptr.adoption.service.impl.AdoptionSummaries;
+import com.adoptr.adoptr.moderation.dto.response.ModeratedPublicationDTO;
 import com.adoptr.adoptr.moderation.dto.response.ReportedPublicationDTO;
+import com.adoptr.adoptr.moderation.model.ModerationAction;
+import com.adoptr.adoptr.moderation.model.ModerationActionType;
 import com.adoptr.adoptr.moderation.model.PublicationModerationState;
 import com.adoptr.adoptr.moderation.model.ReportedFilter;
+import com.adoptr.adoptr.moderation.repository.ModerationActionRepository;
 import com.adoptr.adoptr.moderation.service.impl.ModerationServiceImpl;
+import com.adoptr.adoptr.profile.model.PersonProfile;
+import com.adoptr.adoptr.profile.repository.ProfilePhotoRepository;
+import com.adoptr.adoptr.profile.repository.ProfileRepository;
+import com.adoptr.adoptr.publication.model.PublicationPhoto;
 import com.adoptr.adoptr.publication.model.PublicationType;
+import com.adoptr.adoptr.publication.repository.PublicationPhotoRepository;
+import com.adoptr.adoptr.report.model.Report;
+import com.adoptr.adoptr.report.model.ReportReason;
+import com.adoptr.adoptr.report.model.ReportStatus;
 import com.adoptr.adoptr.report.repository.PendingReportSummary;
 import com.adoptr.adoptr.report.repository.ReportRepository;
 import com.adoptr.adoptr.shared.config.ClockConfig;
 import com.adoptr.adoptr.shared.dto.PageDTO;
 import com.adoptr.adoptr.shared.exception.custom.ForbiddenException;
+import com.adoptr.adoptr.shared.exception.custom.NotFoundException;
 import com.adoptr.adoptr.shared.exception.error.CommonError;
+import com.adoptr.adoptr.shared.storage.ImageStorage;
 import com.adoptr.adoptr.user.model.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +44,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -50,6 +65,11 @@ class ModerationServiceImplTest {
     private ReportRepository reportRepository;
     private AdoptionPublicationRepository adoptionRepository;
     private AdoptionSummaries summaries;
+    private PublicationPhotoRepository photoRepository;
+    private ProfileRepository profileRepository;
+    private ProfilePhotoRepository profilePhotoRepository;
+    private ImageStorage imageStorage;
+    private ModerationActionRepository actionRepository;
     private ModerationService service;
 
     private User moderator;
@@ -60,13 +80,36 @@ class ModerationServiceImplTest {
         reportRepository = mock(ReportRepository.class);
         adoptionRepository = mock(AdoptionPublicationRepository.class);
         summaries = mock(AdoptionSummaries.class);
-        service = new ModerationServiceImpl(moderatorAccess, reportRepository, adoptionRepository, summaries, CLOCK);
+        photoRepository = mock(PublicationPhotoRepository.class);
+        profileRepository = mock(ProfileRepository.class);
+        profilePhotoRepository = mock(ProfilePhotoRepository.class);
+        imageStorage = mock(ImageStorage.class);
+        actionRepository = mock(ModerationActionRepository.class);
+        service = new ModerationServiceImpl(moderatorAccess, reportRepository, adoptionRepository, summaries,
+                photoRepository, profileRepository, profilePhotoRepository, imageStorage, actionRepository, CLOCK);
 
         moderator = new User();
         moderator.setId(MODERATOR_ID);
         moderator.setName("Mod");
         when(moderatorAccess.requireModerator()).thenReturn(moderator);
         when(summaries.coverUrls(anyList())).thenReturn(Map.of());
+        when(imageStorage.publicUrl(any())).thenAnswer(invocation -> "https://cdn/" + invocation.getArgument(0));
+        when(profileRepository.findByUserId(any())).thenReturn(Optional.empty());
+        when(profilePhotoRepository.findByProfileId(any())).thenReturn(Optional.empty());
+        when(photoRepository.findByPublicationIdOrderBySortOrderAsc(any())).thenReturn(List.of());
+    }
+
+    private static Report report(long id, String reasonCode, LocalDateTime createdAt) {
+        ReportReason reason = new ReportReason();
+        reason.setCode(reasonCode);
+        reason.setLabel("Etiqueta " + reasonCode);
+        Report report = new Report();
+        report.setId(id);
+        report.setReason(reason);
+        report.setStatus(ReportStatus.PENDING);
+        report.setComment("comentario " + id);
+        report.setCreatedAt(createdAt);
+        return report;
     }
 
     private static AdoptionPublication publication(long id, String petName) {
@@ -136,5 +179,84 @@ class ModerationServiceImplTest {
         assertThatThrownBy(() -> service.reportedPublications(ReportedFilter.PENDING, 0, 20))
                 .isInstanceOf(ForbiddenException.class);
         verifyNoInteractions(reportRepository, adoptionRepository);
+    }
+
+    @Test
+    void detalleConReportesSinQuienReporta() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        PublicationPhoto photo = new PublicationPhoto();
+        photo.setS3Key("adoptions/1/a.jpg");
+        PersonProfile profile = new PersonProfile();
+        profile.setId(30L);
+        profile.setFirstName("Ana");
+        profile.setLastName("Pérez");
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+        when(photoRepository.findByPublicationIdOrderBySortOrderAsc(1L)).thenReturn(List.of(photo));
+        when(profileRepository.findByUserId(8L)).thenReturn(Optional.of(profile));
+        when(reportRepository.findByPublicationIdOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of(report(12L, "FRAUD", T0.plusDays(2)), report(11L, "SPAM", T0.plusDays(1))));
+
+        ModeratedPublicationDTO detail = service.publication(1L);
+
+        assertThat(detail.publication().getId()).isEqualTo(1L);
+        assertThat(detail.description()).isEqualTo("Muy cariñosa.");
+        assertThat(detail.photoUrls()).containsExactly("https://cdn/adoptions/1/a.jpg");
+        assertThat(detail.owner().displayName()).isEqualTo("Ana Pérez");
+        assertThat(detail.state()).isEqualTo(PublicationModerationState.ACTIVE);
+        assertThat(detail.removal()).isNull();
+        assertThat(detail.reports()).extracting(r -> r.id()).containsExactly(12L, 11L);
+        assertThat(detail.reports().getFirst().reasonCode()).isEqualTo("FRAUD");
+        assertThat(detail.reports().getFirst().reasonLabel()).isEqualTo("Etiqueta FRAUD");
+        assertThat(detail.reports().getFirst().comment()).isEqualTo("comentario 12");
+    }
+
+    @Test
+    void detalleDeUnaDadaDeBajaPorElDueno() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(NOW);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+
+        ModeratedPublicationDTO detail = service.publication(1L);
+
+        assertThat(detail.state()).isEqualTo(PublicationModerationState.DELETED_BY_OWNER);
+        assertThat(detail.removal()).isNull();
+    }
+
+    @Test
+    void detalleDeUnaEliminadaPorModeracion() {
+        AdoptionPublication luna = publication(1L, "Luna");
+        luna.setDeletedAt(NOW);
+        luna.setModerationRemovedAt(NOW);
+        ModerationAction action = new ModerationAction();
+        action.setType(ModerationActionType.REMOVED);
+        action.setModerator(moderator);
+        action.setReason("Estafa");
+        action.setCreatedAt(NOW);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+        when(actionRepository.findFirstByPublicationIdOrderByCreatedAtDescIdDesc(1L)).thenReturn(Optional.of(action));
+
+        ModeratedPublicationDTO detail = service.publication(1L);
+
+        assertThat(detail.state()).isEqualTo(PublicationModerationState.REMOVED_BY_MODERATION);
+        assertThat(detail.removal().removedAt()).isEqualTo(NOW);
+        assertThat(detail.removal().moderatorName()).isEqualTo("Mod");
+        assertThat(detail.removal().reason()).isEqualTo("Estafa");
+    }
+
+    @Test
+    void detalleDeUnaPublicacionInexistente() {
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.publication(1L))
+                .isInstanceOf(NotFoundException.class)
+                .hasFieldOrPropertyWithValue("code", "PUBLICATION_NOT_FOUND");
+    }
+
+    @Test
+    void detalleExigeModerador() {
+        when(moderatorAccess.requireModerator()).thenThrow(new ForbiddenException(CommonError.ACCESS_DENIED));
+
+        assertThatThrownBy(() -> service.publication(1L)).isInstanceOf(ForbiddenException.class);
+        verifyNoInteractions(adoptionRepository, reportRepository);
     }
 }

@@ -3,6 +3,7 @@ package com.adoptr.adoptr.report.repository;
 import com.adoptr.adoptr.report.model.Report;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +14,9 @@ import java.util.List;
 public interface ReportRepository extends JpaRepository<Report, Long> {
 
     boolean existsByReporterIdAndPublicationId(Long reporterId, Long publicationId);
+
+    @EntityGraph(attributePaths = "reason")
+    List<Report> findByPublicationIdOrderByCreatedAtDesc(Long publicationId);
 
     @Query(value = """
             select new com.adoptr.adoptr.report.repository.PendingReportSummary(r.publication.id, count(r), max(r.createdAt))

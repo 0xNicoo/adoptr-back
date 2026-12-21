@@ -6,10 +6,16 @@ import com.adoptr.adoptr.adoption.model.PetSex;
 import com.adoptr.adoptr.adoption.model.Species;
 import com.adoptr.adoptr.adoption.repository.AdoptionPublicationRepository;
 import com.adoptr.adoptr.adoption.service.impl.AdoptionSummaries;
+import com.adoptr.adoptr.moderation.repository.ModerationActionRepository;
 import com.adoptr.adoptr.moderation.service.ModeratorAccess;
+import com.adoptr.adoptr.profile.repository.ProfilePhotoRepository;
+import com.adoptr.adoptr.profile.repository.ProfileRepository;
 import com.adoptr.adoptr.moderation.service.impl.ModerationServiceImpl;
 import com.adoptr.adoptr.publication.model.PublicationType;
 import com.adoptr.adoptr.publication.repository.PublicationPhotoRepository;
+import com.adoptr.adoptr.report.model.Report;
+import com.adoptr.adoptr.report.model.ReportReason;
+import com.adoptr.adoptr.report.model.ReportStatus;
 import com.adoptr.adoptr.report.repository.PendingReportSummary;
 import com.adoptr.adoptr.report.repository.ReportRepository;
 import com.adoptr.adoptr.shared.config.ClockConfig;
@@ -88,6 +94,15 @@ class AdminControllerWebTest {
 
     @MockitoBean
     private ImageStorage imageStorage;
+
+    @MockitoBean
+    private ProfileRepository profileRepository;
+
+    @MockitoBean
+    private ProfilePhotoRepository profilePhotoRepository;
+
+    @MockitoBean
+    private ModerationActionRepository actionRepository;
 
     private AdoptionPublication luna;
 
@@ -170,6 +185,37 @@ class AdminControllerWebTest {
     @Test
     void listadoRechazaANoModerador() throws Exception {
         mockMvc.perform(get("/admin/reported-publications").header("Authorization", bearer(USER_ID)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+    }
+
+    @Test
+    void detalleDelModerador() throws Exception {
+        ReportReason fraud = new ReportReason();
+        fraud.setCode("FRAUD");
+        fraud.setLabel("Fraude");
+        Report report = new Report();
+        report.setId(5L);
+        report.setReason(fraud);
+        report.setReporter(user(USER_ID, "Ana", "ana@adoptr.test"));
+        report.setStatus(ReportStatus.PENDING);
+        report.setCreatedAt(T0);
+        when(adoptionRepository.findById(1L)).thenReturn(Optional.of(luna));
+        when(reportRepository.findByPublicationIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(report));
+
+        mockMvc.perform(get("/admin/publications/1").header("Authorization", bearer(MODERATOR_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publication.id").value(1))
+                .andExpect(jsonPath("$.state").value("ACTIVE"))
+                .andExpect(jsonPath("$.reports[0].id").value(5))
+                .andExpect(jsonPath("$.reports[0].reasonCode").value("FRAUD"))
+                .andExpect(jsonPath("$.reports[0].reporter").doesNotExist())
+                .andExpect(jsonPath("$.reports[0].reporterId").doesNotExist());
+    }
+
+    @Test
+    void detalleRechazaANoModerador() throws Exception {
+        mockMvc.perform(get("/admin/publications/1").header("Authorization", bearer(USER_ID)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }

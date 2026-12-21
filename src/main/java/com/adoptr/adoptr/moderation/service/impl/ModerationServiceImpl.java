@@ -1,19 +1,31 @@
 package com.adoptr.adoptr.moderation.service.impl;
 
 import com.adoptr.adoptr.adoption.dto.response.AdoptionSummaryDTO;
+import com.adoptr.adoptr.adoption.dto.response.OwnerDTO;
 import com.adoptr.adoptr.adoption.mapper.AdoptionMapper;
 import com.adoptr.adoptr.adoption.model.AdoptionPublication;
 import com.adoptr.adoptr.adoption.repository.AdoptionPublicationRepository;
 import com.adoptr.adoptr.adoption.service.impl.AdoptionSummaries;
+import com.adoptr.adoptr.moderation.dto.response.ModeratedPublicationDTO;
+import com.adoptr.adoptr.moderation.dto.response.ModeratedReportDTO;
 import com.adoptr.adoptr.moderation.dto.response.ModeratorDTO;
+import com.adoptr.adoptr.moderation.dto.response.RemovalDTO;
 import com.adoptr.adoptr.moderation.dto.response.ReportedPublicationDTO;
 import com.adoptr.adoptr.moderation.model.PublicationModerationState;
 import com.adoptr.adoptr.moderation.model.ReportedFilter;
+import com.adoptr.adoptr.moderation.repository.ModerationActionRepository;
 import com.adoptr.adoptr.moderation.service.ModerationService;
 import com.adoptr.adoptr.moderation.service.ModeratorAccess;
+import com.adoptr.adoptr.profile.repository.ProfilePhotoRepository;
+import com.adoptr.adoptr.profile.repository.ProfileRepository;
+import com.adoptr.adoptr.publication.error.PublicationError;
+import com.adoptr.adoptr.publication.repository.PublicationPhotoRepository;
+import com.adoptr.adoptr.report.model.Report;
 import com.adoptr.adoptr.report.repository.PendingReportSummary;
 import com.adoptr.adoptr.report.repository.ReportRepository;
 import com.adoptr.adoptr.shared.dto.PageDTO;
+import com.adoptr.adoptr.shared.exception.custom.NotFoundException;
+import com.adoptr.adoptr.shared.storage.ImageStorage;
 import com.adoptr.adoptr.shared.util.Paging;
 import com.adoptr.adoptr.user.model.User;
 import org.springframework.data.domain.Page;
@@ -35,17 +47,32 @@ public class ModerationServiceImpl implements ModerationService {
     private final ReportRepository reportRepository;
     private final AdoptionPublicationRepository adoptionRepository;
     private final AdoptionSummaries summaries;
+    private final PublicationPhotoRepository photoRepository;
+    private final ProfileRepository profileRepository;
+    private final ProfilePhotoRepository profilePhotoRepository;
+    private final ImageStorage imageStorage;
+    private final ModerationActionRepository actionRepository;
     private final Clock clock;
 
     public ModerationServiceImpl(ModeratorAccess moderatorAccess,
                                  ReportRepository reportRepository,
                                  AdoptionPublicationRepository adoptionRepository,
                                  AdoptionSummaries summaries,
+                                 PublicationPhotoRepository photoRepository,
+                                 ProfileRepository profileRepository,
+                                 ProfilePhotoRepository profilePhotoRepository,
+                                 ImageStorage imageStorage,
+                                 ModerationActionRepository actionRepository,
                                  Clock clock) {
         this.moderatorAccess = moderatorAccess;
         this.reportRepository = reportRepository;
         this.adoptionRepository = adoptionRepository;
         this.summaries = summaries;
+        this.photoRepository = photoRepository;
+        this.profileRepository = profileRepository;
+        this.profilePhotoRepository = profilePhotoRepository;
+        this.imageStorage = imageStorage;
+        this.actionRepository = actionRepository;
         this.clock = clock;
     }
 
@@ -60,6 +87,45 @@ public class ModerationServiceImpl implements ModerationService {
     public PageDTO<ReportedPublicationDTO> reportedPublications(ReportedFilter filter, int page, int pageSize) {
         moderatorAccess.requireModerator();
         return filter == ReportedFilter.REMOVED ? removed(page, pageSize) : pending(page, pageSize);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ModeratedPublicationDTO publication(Long publicationId) {
+        moderatorAccess.requireModerator();
+        AdoptionPublication publication = adoptionRepository.findById(publicationId)
+                .orElseThrow(() -> new NotFoundException(PublicationError.NOT_FOUND));
+        List<String> photoUrls = photoRepository.findByPublicationIdOrderBySortOrderAsc(publicationId).stream()
+                .map(photo -> imageStorage.publicUrl(photo.getS3Key()))
+                .toList();
+        AdoptionSummaryDTO card = AdoptionMapper.toSummary(publication, YearMonth.now(clock));
+        card.setCoverPhotoUrl(photoUrls.isEmpty() ? null : photoUrls.getFirst());
+        PublicationModerationState state = PublicationModerationState.of(publication);
+        List<ModeratedReportDTO> reports = reportRepository.findByPublicationIdOrderByCreatedAtDesc(publicationId)
+                .stream()
+                .map(ModerationServiceImpl::toReport)
+                .toList();
+        return new ModeratedPublicationDTO(card, publication.getDescription(), photoUrls, owner(publication), state,
+                state == PublicationModerationState.REMOVED_BY_MODERATION ? removal(publicationId) : null, reports);
+    }
+
+    private OwnerDTO owner(AdoptionPublication publication) {
+        return profileRepository.findByUserId(publication.getAuthor().getId())
+                .map(profile -> AdoptionMapper.toOwner(profile, profilePhotoRepository.findByProfileId(profile.getId())
+                        .map(photo -> imageStorage.publicUrl(photo.getS3Key()))
+                        .orElse(null)))
+                .orElse(null);
+    }
+
+    private RemovalDTO removal(Long publicationId) {
+        return actionRepository.findFirstByPublicationIdOrderByCreatedAtDescIdDesc(publicationId)
+                .map(action -> new RemovalDTO(action.getCreatedAt(), action.getModerator().getName(), action.getReason()))
+                .orElse(null);
+    }
+
+    private static ModeratedReportDTO toReport(Report report) {
+        return new ModeratedReportDTO(report.getId(), report.getReason().getCode(), report.getReason().getLabel(),
+                report.getComment(), report.getStatus(), report.getCreatedAt(), report.getClosedAt());
     }
 
     private PageDTO<ReportedPublicationDTO> pending(int page, int pageSize) {
