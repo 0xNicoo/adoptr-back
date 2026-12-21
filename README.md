@@ -16,7 +16,10 @@ SECURITY_JWT_SECRET=<generá-un-secreto-nuevo>
 SECURITY_JWT_EXPIRATION=3600000
 SPRING_JPA_HIBERNATE_DDL_AUTO=update
 PORT=8081
+MODERATOR_EMAILS=
 ```
+
+`MODERATOR_EMAILS` son los emails de Google de quienes moderan, separados por coma. Vacía, nadie entra a la administración (`/admin/**`).
 
 No hacen falta credenciales de AWS: en local las imágenes se guardan en la carpeta `local-images/` del proyecto, ignorada por Git. Si tu `.env.local` tiene variables `AWS_*`, borralas.
 
